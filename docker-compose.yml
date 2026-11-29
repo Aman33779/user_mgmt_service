@@ -64,7 +64,8 @@ services:
     labels:
       - traefik.enable=true
       - traefik.docker.network=proxy
-      - traefik.http.routers.backend.rule=Host(`${DOMAIN}`) && PathPrefix(`/api`)
+      # Nur /api/users/* geht ans Backend. /api/login, /api/me, /api/logout sind Routen des Next.js-Frontends!
+      - traefik.http.routers.backend.rule=Host(`${DOMAIN}`) && PathPrefix(`/api/users`)
       - traefik.http.routers.backend.entrypoints=websecure
       - traefik.http.routers.backend.tls=true
       - traefik.http.routers.backend.tls.certresolver=letsencrypt
@@ -77,6 +78,30 @@ services:
     networks:
       - proxy
       - backend
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Wird beim Build fest ins Frontend eingebaut (Browser ruft das Backend ueber Traefik auf)
+        NEXT_PUBLIC_API_URL: https://${DOMAIN}/api
+    image: ${FRONTEND_IMAGE:-auth-portal}
+    environment:
+      # Server-seitige Next.js-Routen (/api/login, /api/me) sprechen das Backend direkt im Docker-Netz an
+      BACKEND_INTERNAL_URL: http://backend:8080
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.frontend.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.frontend.entrypoints=websecure
+      - traefik.http.routers.frontend.tls=true
+      - traefik.http.routers.frontend.tls.certresolver=letsencrypt
+      - traefik.http.services.frontend.loadbalancer.server.port=3000
+    depends_on:
+      - backend
+    networks:
+      - proxy
     restart: unless-stopped
 
 networks:
