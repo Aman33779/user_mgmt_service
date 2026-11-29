@@ -10,21 +10,21 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/aman33779/user_mgmt_service
-  FRONTEND_IMAGE: ghcr.io/aman33779/user_mgmt_service-frontend
+  BACKEND_IMAGE: ghcr.io/aman33779/user_mgmt_service:${{ github.sha }}
+  FRONTEND_IMAGE: ghcr.io/aman33779/user_mgmt_service-frontend:${{ github.sha }}
+  SERVER: ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}
   APP_DIR: /opt/user_mgmt_service
 
 jobs:
-  build:
-    name: Build & Push Images
+  deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      # Buildx wird fuer den GitHub-Actions-Cache (type=gha) gebraucht
       - uses: docker/setup-buildx-action@v3
 
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -35,9 +35,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ github.sha }}
+          tags: ${{ env.BACKEND_IMAGE }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
@@ -47,51 +45,30 @@ jobs:
           context: ./frontend
           push: true
           # NEXT_PUBLIC_API_URL wird beim Build fest ins Frontend eingebaut
-          build-args: |
-            NEXT_PUBLIC_API_URL=https://${{ secrets.DOMAIN }}/api
-          tags: |
-            ${{ env.FRONTEND_IMAGE }}:latest
-            ${{ env.FRONTEND_IMAGE }}:${{ github.sha }}
+          build-args: NEXT_PUBLIC_API_URL=https://${{ secrets.DOMAIN }}/api
+          tags: ${{ env.FRONTEND_IMAGE }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
 
-  deploy:
-    name: Deploy via SSH
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
       - name: Create .env from GitHub Secrets
-        env:
-          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
-          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          SPRING_JPA_HIBERNATE_DDL_AUTO: ${{ secrets.SPRING_JPA_HIBERNATE_DDL_AUTO }}
-          JWT_ISSUER: ${{ secrets.JWT_ISSUER }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          JWT_EXPIRATION_MILLIS: ${{ secrets.JWT_EXPIRATION_MILLIS }}
-          DOMAIN: ${{ secrets.DOMAIN }}
-          ACME_EMAIL: ${{ secrets.ACME_EMAIL }}
-          TRAEFIK_DASHBOARD_AUTH: ${{ secrets.TRAEFIK_DASHBOARD_AUTH }}
+        # 'EOF' in Anfuehrungszeichen: die Shell ersetzt nichts, die $-Zeichen im Passwort-Hash bleiben erhalten
         run: |
-          {
-            echo "POSTGRES_DB=${POSTGRES_DB}"
-            echo "POSTGRES_USER=${POSTGRES_USER}"
-            echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
-            echo "SPRING_JPA_HIBERNATE_DDL_AUTO=${SPRING_JPA_HIBERNATE_DDL_AUTO}"
-            echo "JWT_ISSUER=${JWT_ISSUER}"
-            echo "JWT_SECRET=${JWT_SECRET}"
-            echo "JWT_EXPIRATION_MILLIS=${JWT_EXPIRATION_MILLIS}"
-            echo "DOMAIN=${DOMAIN}"
-            echo "ACME_EMAIL=${ACME_EMAIL}"
-            # Einfache Anfuehrungszeichen: die $-Zeichen im Passwort-Hash duerfen nicht ersetzt werden
-            echo "TRAEFIK_DASHBOARD_AUTH='${TRAEFIK_DASHBOARD_AUTH}'"
-            echo "BACKEND_IMAGE=${IMAGE}:${GITHUB_SHA}"
-            echo "FRONTEND_IMAGE=${FRONTEND_IMAGE}:${GITHUB_SHA}"
-          } > .env
+          cat > .env <<'EOF'
+          DOMAIN=${{ secrets.DOMAIN }}
+          ACME_EMAIL=${{ secrets.ACME_EMAIL }}
+          TRAEFIK_DASHBOARD_AUTH='${{ secrets.TRAEFIK_DASHBOARD_AUTH }}'
+          POSTGRES_DB=${{ secrets.POSTGRES_DB }}
+          POSTGRES_USER=${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+          SPRING_JPA_HIBERNATE_DDL_AUTO=${{ secrets.SPRING_JPA_HIBERNATE_DDL_AUTO }}
+          JWT_ISSUER=${{ secrets.JWT_ISSUER }}
+          JWT_SECRET=${{ secrets.JWT_SECRET }}
+          JWT_EXPIRATION_MILLIS=${{ secrets.JWT_EXPIRATION_MILLIS }}
+          BACKEND_IMAGE=${{ env.BACKEND_IMAGE }}
+          FRONTEND_IMAGE=${{ env.FRONTEND_IMAGE }}
+          EOF
 
-      - name: Setup SSH key
+      - name: Copy files and start containers on droplet
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
@@ -101,15 +78,10 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
 
-      - name: Copy files to droplet
-        run: |
-          scp docker-compose.yml .env ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ env.APP_DIR }}/
-
-      - name: Start containers on droplet
-        run: |
-          ssh ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} "
+          scp docker-compose.yml .env "$SERVER:$APP_DIR/"
+          ssh "$SERVER" "
             set -e
-            cd ${{ env.APP_DIR }}
+            cd $APP_DIR
             chmod 600 .env
             echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin
             docker compose pull
