@@ -5,24 +5,23 @@ services:
       - --api.dashboard=true
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=proxy
       - --entrypoints.web.address=:80
-      - --entrypoints.websecure.address=:443
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
-      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      # Alle Router auf websecure bekommen automatisch TLS mit einem Let's-Encrypt-Zertifikat
+      - --entrypoints.websecure.http.tls.certresolver=letsencrypt
       - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
-      - --certificatesresolvers.letsencrypt.acme.httpchallenge=true
       - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
     ports:
       - "80:80"
       - "443:443"
     labels:
-      # Dashboard nur ueber HTTPS auf traefik.<DOMAIN> und nur mit Login (BasicAuth)
+      # Dashboard nur auf traefik.<DOMAIN> und nur mit Login (BasicAuth)
       - traefik.enable=true
       - traefik.http.routers.dashboard.rule=Host(`traefik.${DOMAIN}`)
       - traefik.http.routers.dashboard.entrypoints=websecure
-      - traefik.http.routers.dashboard.tls=true
-      - traefik.http.routers.dashboard.tls.certresolver=letsencrypt
       - traefik.http.routers.dashboard.service=api@internal
       - traefik.http.routers.dashboard.middlewares=dashboard-auth
       - traefik.http.middlewares.dashboard-auth.basicauth.users=${TRAEFIK_DASHBOARD_AUTH}
@@ -44,7 +43,6 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
-      timeout: 5s
       retries: 10
     networks:
       - backend
@@ -62,16 +60,12 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRATION_MILLIS: ${JWT_EXPIRATION_MILLIS}
     labels:
+      # Nur /api/users/* geht ans Backend. /api/login, /api/me und /api/logout gehoeren dem Next.js-Frontend.
       - traefik.enable=true
-      - traefik.docker.network=proxy
-      # Nur /api/users/* geht ans Backend. /api/login, /api/me, /api/logout sind Routen des Next.js-Frontends!
       - traefik.http.routers.backend.rule=Host(`${DOMAIN}`) && PathPrefix(`/api/users`)
       - traefik.http.routers.backend.entrypoints=websecure
-      - traefik.http.routers.backend.tls=true
-      - traefik.http.routers.backend.tls.certresolver=letsencrypt
-      - traefik.http.services.backend.loadbalancer.server.port=8080
-      - traefik.http.middlewares.strip-api.stripprefix.prefixes=/api
       - traefik.http.routers.backend.middlewares=strip-api
+      - traefik.http.middlewares.strip-api.stripprefix.prefixes=/api
     depends_on:
       postgres:
         condition: service_healthy
@@ -84,20 +78,16 @@ services:
     build:
       context: ./frontend
       args:
-        # Wird beim Build fest ins Frontend eingebaut (Browser ruft das Backend ueber Traefik auf)
+        # Wird beim Build fest eingebaut: der Browser ruft das Backend ueber Traefik auf
         NEXT_PUBLIC_API_URL: https://${DOMAIN}/api
     image: ${FRONTEND_IMAGE:-auth-portal}
     environment:
-      # Server-seitige Next.js-Routen (/api/login, /api/me) sprechen das Backend direkt im Docker-Netz an
+      # Die Next.js-Serverrouten (/api/login, /api/me) sprechen das Backend direkt im Docker-Netz an
       BACKEND_INTERNAL_URL: http://backend:8080
     labels:
       - traefik.enable=true
-      - traefik.docker.network=proxy
       - traefik.http.routers.frontend.rule=Host(`${DOMAIN}`)
       - traefik.http.routers.frontend.entrypoints=websecure
-      - traefik.http.routers.frontend.tls=true
-      - traefik.http.routers.frontend.tls.certresolver=letsencrypt
-      - traefik.http.services.frontend.loadbalancer.server.port=3000
     depends_on:
       - backend
     networks:
@@ -107,7 +97,6 @@ services:
 networks:
   proxy:
     name: proxy
-    driver: bridge
   backend:
     internal: true
 

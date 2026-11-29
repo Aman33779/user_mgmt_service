@@ -17,7 +17,7 @@ backend ──> postgres                                         (internes Netz 
 
 | Akzeptanzkriterium | Umsetzung |
 |---|---|
-| Frontend via Dockerfile containerisiert | `frontend/Dockerfile` (Multi-Stage: deps → build → runtime, Non-Root-User 1001, `output: "standalone"`) |
+| Frontend via Dockerfile containerisiert | `frontend/Dockerfile` (Multi-Stage: build → runtime, Non-Root-User `node` (1000) aus dem Base Image, `output: "standalone"`) |
 | Zusätzlicher Service in Compose | Service `frontend` in `docker-compose.yml` |
 | Routing über Traefik | Router `frontend` (`Host(DOMAIN)`), Router `backend` (`Host(DOMAIN) && PathPrefix(/api/users)`) |
 | HTTPS + Kommunikation mit Backend | Zertifikat via Let's Encrypt; Browser → `https://DOMAIN/api/users/...`, Next.js-Server → `http://backend:8080` |
@@ -61,6 +61,6 @@ mit Name und E-Mail unten links.
 
 ## Deployment
 
-Push auf `main` → GitHub Actions baut beide Images, kopiert `docker-compose.yml` + `.env` auf das Droplet und startet
+Push auf `main` → GitHub Actions baut beide Images (Details in [DEPLOYMENT.md](DEPLOYMENT.md)), kopiert `docker-compose.yml` + `.env` auf das Droplet und startet
 alles mit `docker compose pull && docker compose up -d --no-build`. Es braucht **keine neuen Secrets**: Die
 Frontend-URL wird aus dem bestehenden Secret `DOMAIN` gebildet.
